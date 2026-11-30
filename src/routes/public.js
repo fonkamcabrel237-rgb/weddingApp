@@ -8,6 +8,7 @@ const { createWedding, addGuest, stats, assignGuestToTable, recomputeTableSeats,
 const { hasCoupleAccess, cookieOpts } = require('../auth');
 const { markContribution } = require('./public-helpers');
 const { checkHoneypot, createRateLimiter } = require('../security');
+const { notifyAdminNewOrder, sendCoupleOrderConfirmation } = require('../email');
 
 const router = express.Router();
 const { asyncRoute } = U;
@@ -65,6 +66,12 @@ router.post('/commande', orderLimiter, upload.array('photos', 30), checkHoneypot
   }
 
   await U.notify(`🆕 Nouvelle commande ${U.getPlan(w.plan).name} : ${U.coupleNames(w)}\n📅 ${b.event_date || '?'} — ${b.city || '?'}\n📞 ${U.prettyPhone(b.phone)}${b.partner ? `\n🤝 Partenaire : ${b.partner}` : ''}\n✏️ ${U.BASE_URL()}/admin/mariages/${w.id}`);
+
+  // Envoi d'emails transactionnels Resend en arrière-plan (sans bloquer la réponse client)
+  Promise.allSettled([
+    notifyAdminNewOrder({ lead, wedding: w, plan: U.getPlan(w.plan), baseUrl: U.BASE_URL() }),
+    sendCoupleOrderConfirmation({ lead, wedding: w, plan: U.getPlan(w.plan), baseUrl: U.BASE_URL() }),
+  ]).catch((err) => console.error('[email-background-error]', err));
 
   res.cookie(`c${w.id}`, w.access_key, cookieOpts(120));
   res.render('merci', { w, plan: U.getPlan(w.plan) });
