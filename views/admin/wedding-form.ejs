@@ -82,7 +82,7 @@
       <div class="grid g3">
         <label>Hashtag officiel<input name="hashtag" value="<%= v('hashtag') %>" placeholder="GraceJunior2026"></label>
         <label>Thème visuel
-          <select name="theme" id="themeSelect"><% Object.entries(THEMES).forEach(function([k, t]) { %><option value="<%= k %>" <%= v('theme', 'royal') === k ? 'selected' : '' %>><%= t %></option><% }) %></select>
+          <select name="theme" id="themeSelect"><% Object.entries(THEMES).forEach(function([k, t]) { %><option value="<%= k %>" <%= v('theme', 'royal') === k ? 'selected' : '' %>><%= k === 'custom' ? t + ' (Prestige VIP)' : t %></option><% }) %></select>
         </label>
         <label>Musique de fond (Fichier MP3 ou lien)
           <div style="display:flex;gap:6px;align-items:center">
@@ -278,9 +278,41 @@
     }
 
     if (sel && box) {
+      var adminPlan = document.getElementById('adminPlanSelect');
+      var priceInput = document.querySelector('input[name="price"]');
+      var partnerInput = document.querySelector('input[name="partner"]');
+      var commInput = document.querySelector('input[name="partner_commission"]');
+
       sel.addEventListener('change', function () {
         box.style.display = sel.value === 'custom' ? 'block' : 'none';
+        if (sel.value === 'custom' && adminPlan && adminPlan.value === 'essentiel') {
+          adminPlan.value = 'prestige';
+          if (priceInput && (priceInput.value === '35000' || !priceInput.value)) priceInput.value = '50000';
+        }
       });
+
+      if (adminPlan) {
+        adminPlan.addEventListener('change', function () {
+          var isEss = adminPlan.value === 'essentiel';
+          if (priceInput && (priceInput.value === '35000' || priceInput.value === '50000')) {
+            priceInput.value = isEss ? '35000' : '50000';
+          }
+          if (isEss && sel.value === 'custom') {
+            sel.value = 'royal';
+            box.style.display = 'none';
+          }
+        });
+      }
+
+      if (partnerInput && commInput) {
+        partnerInput.addEventListener('input', function () {
+          if (partnerInput.value.trim() && (!commInput.value || commInput.value === '0')) {
+            commInput.value = '10000';
+          } else if (!partnerInput.value.trim() && commInput.value === '10000') {
+            commInput.value = '0';
+          }
+        });
+      }
     }
     if (pAcc && hAcc) {
       pAcc.addEventListener('input', function () { hAcc.value = pAcc.value; updatePreview(); });

@@ -1,21 +1,58 @@
 <%- include('../partials/head', { title: 'Accueil — ' + coupleNames(w), noindex: true, bodyClass: 'couple', extraCss: 'couple.css' }) %>
 <header class="cp-header">
   <div class="cp-wrap">
-    <a class="cp-icon-btn" href="/espace/<%= w.slug %>" aria-label="Retour"><i class="fa-solid fa-arrow-left"></i></a>
+    <% if (typeof isOwner === 'undefined' || isOwner) { %>
+      <a class="cp-icon-btn" href="/espace/<%= w.slug %>" aria-label="Retour"><i class="fa-solid fa-arrow-left"></i></a>
+    <% } %>
     <h1 class="cp-names" style="flex:1">Accueil &amp; Protocole Jour J<small><%= coupleNames(w) %></small></h1>
   </div>
 </header>
 
 <main class="cp-wrap" style="padding-bottom:24px">
+  <% if (flash) { %><div class="cp-banner ok"><i class="fa-solid fa-circle-check"></i><div><%= flash %></div></div><% } %>
+
   <div class="cp-kpis" style="grid-template-columns:1fr 1fr">
     <div class="cp-kpi yes"><span class="lbl"><i class="fa-solid fa-door-open"></i> Arrivés</span><b class="num"><%= s.guests.checkedIn %> / <%= s.guests.yes %></b><span class="sub">pass validés</span></div>
     <div class="cp-kpi"><span class="lbl"><i class="fa-solid fa-users"></i> Attendus</span><b class="num"><%= s.guests.people %></b><span class="sub">personnes confirmées</span></div>
   </div>
 
-  <div class="cp-banner warn" style="background:#fff;border-color:var(--line);color:var(--ink)">
-    <i class="fa-solid fa-camera" style="color:var(--gold)"></i>
-    <div><strong>Scanner un Pass QR :</strong> ouvrez l'appareil photo du téléphone et visez le QR code de l'invité pour voir sa <strong>Table &amp; ses Sièges</strong>.</div>
+  <!-- Scanner Caméra Intégré -->
+  <div class="cp-card" style="margin-top:12px;background:linear-gradient(145deg,#18130d,#261d12);color:#fff;border:1.5px solid #c89d3c">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div style="flex:1;min-width:200px">
+        <strong style="display:block;font-size:.98rem;color:#f3d486"><i class="fa-solid fa-qrcode"></i> Contrôle rapide des Pass QR</strong>
+        <span style="font-size:.82rem;color:#dfd3be">Scannez directement le billet de l'invité pour afficher sa <strong>Table &amp; ses Sièges</strong>.</span>
+      </div>
+      <button type="button" id="openQrScannerBtn" class="cp-btn gold" style="white-space:nowrap">
+        <i class="fa-solid fa-camera"></i> Scanner un Pass QR
+      </button>
+    </div>
+
+    <div id="qrScannerBox" hidden style="display:none;margin-top:12px;border-top:1px solid rgba(200,157,60,.3);padding-top:12px;text-align:center">
+      <div style="position:relative;max-width:340px;margin:0 auto;border-radius:16px;overflow:hidden;border:2px solid #c89d3c;background:#000;aspect-ratio:1/1">
+        <video id="qrVideo" playsinline muted style="width:100%;height:100%;object-fit:cover;display:block"></video>
+        <div style="position:absolute;inset:18%;border:2px dashed rgba(243,212,134,.85);border-radius:14px;pointer-events:none;box-shadow:0 0 0 999px rgba(0,0,0,.32)"></div>
+      </div>
+      <p id="qrScannerStatus" style="font-size:.82rem;color:#f3d486;margin:8px 0 6px">Visez le QR code du Pass d'entrée…</p>
+      <button type="button" id="closeQrScannerBtn" class="cp-btn" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.2)">
+        <i class="fa-solid fa-xmark"></i> Fermer la caméra
+      </button>
+    </div>
   </div>
+
+  <% if ((typeof isOwner === 'undefined' || isOwner) && typeof hostessUrl === 'string' && hostessUrl) { %>
+    <details class="cp-details" style="margin-top:12px">
+      <summary><i class="fa-solid fa-user-shield" style="color:var(--gold)"></i>&nbsp; Partager l'accès Hôtesses / Protocole (sans accès cagnotte)</summary>
+      <div style="padding-top:8px">
+        <p class="small muted" style="margin:0 0 8px">Envoyez ce lien spécial à vos hôtesses d'accueil : elles pourront scanner les Pass QR et voir le plan de table sur leurs téléphones, <strong>sans voir votre cagnotte ni modifier votre liste</strong>.</p>
+        <div class="cp-link" style="margin-bottom:8px"><i class="fa-solid fa-link"></i><span><%= hostessUrl %></span></div>
+        <div class="cp-btn-row share">
+          <a class="cp-btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=<%= encodeURIComponent('Bonjour ! Voici le lien Protocole & Scan Pass QR pour l’accueil du mariage de ' + coupleNames(w) + ' :\n' + hostessUrl) %>"><i class="fa-brands fa-whatsapp"></i> Envoyer aux hôtesses</a>
+          <button type="button" class="cp-btn" id="copyHostessBtn" data-copy="<%= hostessUrl %>"><i class="fa-regular fa-copy"></i> Copier le lien</button>
+        </div>
+      </div>
+    </details>
+  <% } %>
 
   <% if (tables && tables.length) { %>
     <details class="cp-details" style="margin-top:14px" open>
@@ -43,7 +80,7 @@
 
   <section class="cp-section">
     <form method="get" class="cp-search">
-      <input name="s" value="<%= search %>" placeholder="Rechercher un invité ou une table…" type="search" autocomplete="off">
+      <input name="s" value="<%= search %>" placeholder="Rechercher un invité, un code pass ou une table…" type="search" autocomplete="off">
       <button class="cp-btn dark" aria-label="Rechercher"><i class="fa-solid fa-magnifying-glass"></i></button>
     </form>
   </section>
@@ -81,4 +118,116 @@
   </section>
 </main>
 <script src="/static/js/seamless.js?v=8.0" defer></script>
+<script>
+  (function () {
+    var slug = <%- JSON.stringify(w.slug) %>;
+    var openBtn = document.getElementById('openQrScannerBtn');
+    var closeBtn = document.getElementById('closeQrScannerBtn');
+    var box = document.getElementById('qrScannerBox');
+    var video = document.getElementById('qrVideo');
+    var statusEl = document.getElementById('qrScannerStatus');
+    var copyBtn = document.getElementById('copyHostessBtn');
+    var stream = null;
+    var timer = null;
+    var canvas = null;
+    var ctx = null;
+
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var html = copyBtn.innerHTML;
+        (navigator.clipboard ? navigator.clipboard.writeText(copyBtn.dataset.copy) : Promise.reject()).then(function () {
+          copyBtn.innerHTML = '<i class="fa-solid fa-check"></i> Copié';
+          setTimeout(function () { copyBtn.innerHTML = html; }, 1600);
+        }).catch(function () { prompt('Copiez le lien hôtesses :', copyBtn.dataset.copy); });
+      });
+    }
+
+    function stopScanner() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (stream) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        stream = null;
+      }
+      if (video) video.srcObject = null;
+      if (box) { box.hidden = true; box.style.display = 'none'; }
+    }
+
+    function handleDecoded(raw) {
+      if (!raw) return false;
+      var text = String(raw).trim();
+      var m = text.match(/\/checkin\/([a-zA-Z0-9_-]+)/i) || text.match(/\/pass\/([a-zA-Z0-9_-]+)/i);
+      var token = m ? m[1] : (/^[a-zA-Z0-9]{6,20}$/.test(text) ? text : null);
+      if (!token) return false;
+      stopScanner();
+      if (navigator.vibrate) navigator.vibrate(80);
+      window.location.href = '/espace/' + slug + '/checkin/' + encodeURIComponent(token.toLowerCase());
+      return true;
+    }
+
+    function loadJsQrFallback() {
+      if (window.jsQR) return Promise.resolve(window.jsQR);
+      return new Promise(function (resolve) {
+        var s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+        s.onload = function () { resolve(window.jsQR || null); };
+        s.onerror = function () { resolve(null); };
+        document.head.appendChild(s);
+      });
+    }
+
+    if (openBtn) {
+      openBtn.addEventListener('click', function () {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          alert('Caméra non disponible sur ce navigateur. Utilisez la barre de recherche par nom ci-dessous.');
+          return;
+        }
+        box.hidden = false;
+        box.style.display = 'block';
+        statusEl.textContent = 'Ouverture de la caméra…';
+
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+          .then(function (s) {
+            stream = s;
+            video.srcObject = s;
+            return video.play();
+          })
+          .then(function () {
+            statusEl.textContent = 'Visez le QR code du Pass d’entrée…';
+            var detector = ('BarcodeDetector' in window) ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+            var jsQrPromise = detector ? Promise.resolve(null) : loadJsQrFallback();
+
+            jsQrPromise.then(function (jsQrFn) {
+              if (!detector && !jsQrFn) {
+                statusEl.textContent = 'Lecture auto non supportée ici : utilisez l’appareil photo du téléphone ou cherchez le nom ci-dessous.';
+                return;
+              }
+              if (!detector) {
+                canvas = document.createElement('canvas');
+                ctx = canvas.getContext('2d', { willReadFrequently: true });
+              }
+              timer = setInterval(function () {
+                if (!video || video.readyState < 2) return;
+                if (detector) {
+                  detector.detect(video).then(function (codes) {
+                    if (codes && codes.length) handleDecoded(codes[0].rawValue);
+                  }).catch(function () {});
+                } else if (jsQrFn && ctx) {
+                  canvas.width = video.videoWidth;
+                  canvas.height = video.videoHeight;
+                  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                  var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                  var code = jsQrFn(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+                  if (code && code.data) handleDecoded(code.data);
+                }
+              }, 160);
+            });
+          })
+          .catch(function () {
+            statusEl.textContent = 'Autorisez l’accès caméra dans votre navigateur pour scanner les Pass QR.';
+          });
+      });
+    }
+    if (closeBtn) closeBtn.addEventListener('click', stopScanner);
+  })();
+</script>
 </body></html>

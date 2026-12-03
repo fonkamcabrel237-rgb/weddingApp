@@ -24,14 +24,19 @@ async function createWedding(data) {
     ? 0
     : (data.strict_rsvp === undefined ? 1 : Number(Boolean(data.strict_rsvp)));
 
+  const cleanPartner = data.partner && String(data.partner).trim() ? String(data.partner).trim() : null;
+  const defaultCommission = cleanPartner
+    ? (data.partner_commission !== undefined && data.partner_commission !== '' ? Number(data.partner_commission) || 0 : 10000)
+    : 0;
+
   return store.insertWedding({
     slug,
     status: data.status || 'draft',
     plan,
     price: Number(data.price) || PLANS[plan].price,
     paid: data.paid ? 1 : 0,
-    partner: data.partner || null,
-    partner_commission: Number(data.partner_commission) || 0,
+    partner: cleanPartner,
+    partner_commission: defaultCommission,
     event_type: data.event_type || 'mariage',
     bride: String(data.bride || '').trim(),
     groom: String(data.groom || '').trim(),

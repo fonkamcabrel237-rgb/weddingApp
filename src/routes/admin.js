@@ -309,15 +309,28 @@ function cleanProgram(program) {
 }
 
 async function applyUpdate(id, b) {
+  const existing = await store.getWeddingById(id);
+  const prevPlan = existing ? U.normalizePlan(existing.plan) : null;
   const plan = U.normalizePlan(b.plan);
   const prestige = U.isPrestige(plan);
   const nextSlug = await uniqueSlugFor(id, b.slug);
   const wantedTheme = U.THEMES[b.theme] ? b.theme : 'royal';
+  const cleanPartner = b.partner && String(b.partner).trim() ? String(b.partner).trim() : null;
+  const parsedComm = parseInt(b.partner_commission, 10);
+  const partnerCommission = cleanPartner
+    ? (Number.isFinite(parsedComm) && parsedComm > 0 ? parsedComm : (existing && existing.partner ? (parsedComm || 0) : 10000))
+    : 0;
+
+  let nextPrice = parseInt(b.price, 10) || U.PLANS[plan].price;
+  if (prevPlan && prevPlan !== plan && nextPrice === U.PLANS[prevPlan].price) {
+    nextPrice = U.PLANS[plan].price;
+  }
+
   const patch = {
     plan,
-    price: parseInt(b.price, 10) || U.PLANS[plan].price,
-    partner: b.partner || null,
-    partner_commission: parseInt(b.partner_commission, 10) || 0,
+    price: nextPrice,
+    partner: cleanPartner,
+    partner_commission: partnerCommission,
     event_type: b.event_type || 'mariage',
     bride: String(b.bride || '').trim(),
     groom: String(b.groom || '').trim(),
@@ -346,7 +359,11 @@ async function applyUpdate(id, b) {
     om_number: U.normalizePhone(b.om_number) || null,
     om_name: b.om_name || null,
   };
-  if (!prestige) patch.strict_rsvp = 0;
+  if (!prestige) {
+    patch.strict_rsvp = 0;
+  } else if (prevPlan === 'essentiel') {
+    patch.strict_rsvp = 1;
+  }
   if (nextSlug) patch.slug = nextSlug;
   await store.updateWedding(id, patch);
 }

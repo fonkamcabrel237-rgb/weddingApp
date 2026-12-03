@@ -203,7 +203,7 @@
               <% if (g.status === 'yes') { %>
                 <a class="cp-btn sq" target="_blank" href="/i/<%= w.slug %>/pass/<%= g.token %>" title="Voir le Pass QR (Nom + Table)" aria-label="Pass d'entrée"><i class="fa-solid fa-qrcode"></i></a>
               <% } %>
-              <button type="button" class="cp-btn sq edit-guest-btn" data-id="<%= g.id %>" data-name="<%= g.name %>" data-phone="<%= g.phone ? prettyPhone(g.phone) : '' %>" data-seats="<%= g.seats %>" title="Modifier l'invité" aria-label="Modifier"><i class="fa-solid fa-pen"></i></button>
+              <button type="button" class="cp-btn sq edit-guest-btn" data-id="<%= g.id %>" data-name="<%= g.name %>" data-phone="<%= g.phone ? prettyPhone(g.phone) : '' %>" data-seats="<%= g.seats %>" data-status="<%= g.status %>" title="Modifier l'invité" aria-label="Modifier"><i class="fa-solid fa-pen"></i></button>
             <% } else if (g.phone) { %>
               <a class="cp-btn wa" target="_blank" rel="noopener" href="https://wa.me/<%= normalizePhone(g.phone) %>"><i class="fa-brands fa-whatsapp"></i> Écrire sur WhatsApp</a>
             <% } %>
@@ -214,6 +214,30 @@
         </article>
       <% }) %>
     </div>
+
+    <details class="cp-details" style="margin-top:12px">
+      <summary><i class="fa-solid fa-user-check" style="color:var(--gold)"></i>&nbsp; Ajouter une réponse manuellement (parent sans smartphone)</summary>
+      <form class="cp-form" method="post" action="/espace/<%= w.slug %>/manual-rsvp">
+        <label>Nom du parent ou invité
+          <input name="name" required maxlength="120" placeholder="Ex : Maman Rose / Papa Samuel">
+        </label>
+        <div class="two">
+          <label>Téléphone (optionnel)
+            <input name="phone" type="tel" inputmode="tel" placeholder="6XX XX XX XX">
+          </label>
+          <label>Personnes présentes
+            <input name="seats" type="number" inputmode="numeric" min="1" max="15" value="1">
+          </label>
+        </div>
+        <label>Réponse confirmée
+          <select name="status">
+            <option value="yes">🥂 Sera présent(e)</option>
+            <option value="no">😢 Ne pourra pas venir</option>
+          </select>
+        </label>
+        <button class="cp-btn dark"><i class="fa-solid fa-plus"></i> Enregistrer la réponse</button>
+      </form>
+    </details>
   </section>
 
   <!-- ===== Tables & Places assises ===== -->
@@ -428,7 +452,6 @@
   <% } %>
 
   <!-- ===== Cagnotte ===== -->
-  <% if (w.cagnotte_enabled) { %>
   <section class="cp-section" id="cagnotte">
     <div class="cp-section-head">
       <h2><i class="fa-solid fa-gift"></i> Cagnotte (<%= contributions.length %>)</h2>
@@ -437,6 +460,41 @@
         <span class="badge b-pending" style="font-weight:700"><i class="fa-solid fa-clock"></i> <%= pendingCount %> à vérifier</span>
       <% } %>
     </div>
+
+    <details class="cp-details" style="margin-bottom:10px" <%= (!w.momo_number && !w.om_number) ? 'open' : '' %>>
+      <summary><i class="fa-solid fa-mobile-screen-button" style="color:var(--gold)"></i>&nbsp; Mes comptes MTN MoMo &amp; Orange Money <% if (!w.momo_number && !w.om_number) { %><span class="badge b-pending" style="margin-left:6px">À renseigner</span><% } %></summary>
+      <form class="cp-form" method="post" action="/espace/<%= w.slug %>/cagnotte-settings">
+        <div class="two">
+          <label>N° MTN Mobile Money
+            <input name="momo_number" type="tel" inputmode="tel" value="<%= w.momo_number ? prettyPhone(w.momo_number) : '' %>" placeholder="67X XX XX XX">
+          </label>
+          <label>Nom du titulaire MoMo
+            <input name="momo_name" maxlength="80" value="<%= w.momo_name || '' %>" placeholder="Ex : Junior Manga">
+          </label>
+        </div>
+        <div class="two">
+          <label>N° Orange Money
+            <input name="om_number" type="tel" inputmode="tel" value="<%= w.om_number ? prettyPhone(w.om_number) : '' %>" placeholder="69X XX XX XX">
+          </label>
+          <label>Nom du titulaire Orange
+            <input name="om_name" maxlength="80" value="<%= w.om_name || '' %>" placeholder="Ex : Grâce Ngo">
+          </label>
+        </div>
+        <div class="two">
+          <label>Objectif cagnotte (FCFA, optionnel)
+            <input name="cagnotte_goal" inputmode="numeric" value="<%= w.cagnotte_goal || '' %>" placeholder="Ex : 1000000">
+          </label>
+          <label>Visibilité sur le faire-part
+            <select name="cagnotte_enabled">
+              <option value="1" <%= w.cagnotte_enabled ? 'selected' : '' %>>Affichée sur le faire-part</option>
+              <option value="0" <%= !w.cagnotte_enabled ? 'selected' : '' %>>Masquée</option>
+            </select>
+          </label>
+        </div>
+        <button class="cp-btn dark"><i class="fa-solid fa-check"></i> Enregistrer mes comptes</button>
+      </form>
+    </details>
+
     <div class="cp-card">
       <% if (w.cagnotte_goal) { const pct = Math.min(100, Math.round(s.cagnotte.total * 100 / w.cagnotte_goal)); %>
         <div class="row between small"><strong>Total validé : <%= fmtMoney(s.cagnotte.total) %></strong><span class="muted"><%= pct %>% de <%= fmtMoney(w.cagnotte_goal) %></span></div>
@@ -496,7 +554,6 @@
       <% } %>
     </div>
   </section>
-  <% } %>
 
   <!-- ===== Jour J ===== -->
   <section class="cp-section">
@@ -607,6 +664,13 @@
           <% } %>
         </select>
       </label>
+      <label>Réponse / Présence
+        <select name="status" id="editGuestStatus">
+          <option value="pending">⏳ En attente de réponse</option>
+          <option value="yes">✅ Présent(e) confirmé(e)</option>
+          <option value="no">❌ Absent(e) (libère la table)</option>
+        </select>
+      </label>
       <div class="cp-modal-actions" style="margin-top:1.2rem;display:flex;gap:8px">
         <button type="button" class="cp-btn" id="cancelEditGuest" style="flex:1">Annuler</button>
         <button type="submit" class="cp-btn gold" style="flex:1.4"><i class="fa-solid fa-check"></i> Enregistrer</button>
@@ -622,6 +686,7 @@
     var nameInput = document.getElementById('editGuestName');
     var phoneInput = document.getElementById('editGuestPhone');
     var seatsSelect = document.getElementById('editGuestSeats');
+    var statusSelect = document.getElementById('editGuestStatus');
     var closeBtn = document.getElementById('closeEditGuestModal');
     var cancelBtn = document.getElementById('cancelEditGuest');
 
@@ -632,11 +697,13 @@
       var name = btn.getAttribute('data-name') || '';
       var phone = btn.getAttribute('data-phone') || '';
       var seats = btn.getAttribute('data-seats') || '1';
+      var status = btn.getAttribute('data-status') || 'pending';
 
       form.action = '/espace/<%= w.slug %>/invites/' + id + '/update';
       nameInput.value = name;
       phoneInput.value = phone;
       if (seatsSelect) seatsSelect.value = seats;
+      if (statusSelect) statusSelect.value = status;
 
       modal.removeAttribute('hidden');
       modal.style.display = 'flex';

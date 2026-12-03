@@ -88,6 +88,15 @@ const hasCoupleAccess = (req, w) => isAdmin(req) || Boolean(
   w && w.access_key && safeEqual(req.signedCookies && req.signedCookies[`c${w.id}`], w.access_key)
 );
 
+function hostessKey(w) {
+  if (!w || !w.access_key) return '';
+  return crypto.createHmac('sha256', secretSeed()).update(`hostess:v1:${w.id}:${w.access_key}`).digest('hex').slice(0, 14);
+}
+
+const hasHostessAccess = (req, w) => hasCoupleAccess(req, w) || Boolean(
+  w && w.access_key && safeEqual(req.signedCookies && req.signedCookies[`h${w.id}`], hostessKey(w))
+);
+
 function renderStealth404(res) {
   return res.status(404).render('error', {
     title: 'Page introuvable',
@@ -112,6 +121,8 @@ module.exports = {
   hasAdminDevice,
   isAdmin,
   hasCoupleAccess,
+  hostessKey,
+  hasHostessAccess,
   renderStealth404,
   requireAdmin,
 };

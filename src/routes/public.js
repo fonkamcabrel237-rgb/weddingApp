@@ -97,21 +97,33 @@ router.get('/i/:slug', loadWedding, asyncRoute(async (req, res) => {
   if (!req.owner && consentGiven) {
     await store.incrementWeddingViews(w.id, w.views);
   }
-  const [guest, photos, allGuests, s, contribSuccess] = await Promise.all([
+  const [guest, photos, allGuests, allContribs, s, contribSuccess] = await Promise.all([
     req.query.g ? store.getGuestByToken(req.query.g, w.id) : Promise.resolve(null),
     store.listPhotosByWedding(w.id),
     store.listGuestsByWedding(w.id),
+    store.listContributionsByWedding(w.id),
     stats(w.id),
     req.query.ok === 'cagnotte_merci' && req.query.c
       ? store.getContributionByRef(req.query.c, w.id)
       : Promise.resolve(null),
   ]);
 
-  const wishes = allGuests
-    .filter((g) => g.status === 'yes' && g.message && String(g.message).trim() !== '')
-    .sort((a, b) => String(b.responded_at || '').localeCompare(String(a.responded_at || '')))
-    .slice(0, 30)
-    .map((g) => ({ name: g.name, message: g.message, responded_at: g.responded_at }));
+  const rsvpWishes = allGuests
+    .filter((g) => (g.status === 'yes' || g.status === 'no') && g.message && String(g.message).trim() !== '')
+    .map((g) => ({ name: g.name, message: String(g.message).trim(), at: g.responded_at || g.created_at || '' }));
+  const cagnotteWishes = (allContribs || [])
+    .filter((c) => c.status === 'complete' && c.message && String(c.message).trim() !== '')
+    .map((c) => ({ name: c.name || 'Un proche', message: String(c.message).trim(), at: c.paid_at || c.created_at || '' }));
+  const seenWishes = new Set();
+  const wishes = [...rsvpWishes, ...cagnotteWishes]
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .filter((item) => {
+      const k = `${item.name.toLowerCase()}::${item.message.toLowerCase()}`;
+      if (seenWishes.has(k)) return false;
+      seenWishes.add(k);
+      return true;
+    })
+    .slice(0, 30);
 
   const deadlinePassed = w.rsvp_deadline && U.parseLocal(w.rsvp_deadline) < new Date();
   res.render('invitation', {
@@ -187,7 +199,8 @@ router.get('/i/:slug/pass/:token', loadWedding, asyncRoute(async (req, res) => {
   if (!U.isPrestige(req.w)) return res.redirect(`/i/${req.w.slug}`);
   const guest = await store.getGuestByToken(req.params.token, req.w.id);
   if (!guest || guest.status !== 'yes') return res.redirect(`/i/${req.w.slug}`);
-  const qr = await QRCode.toDataURL(`${U.BASE_URL()}/espace/${req.w.slug}/checkin/${guest.token}`, { margin: 1, width: 600 });
+  const base = res.locals.baseUrl || U.BASE_URL();
+  const qr = await QRCode.toDataURL(`${base}/espace/${req.w.slug}/checkin/${guest.token}`, { margin: 1, width: 600 });
   res.render('pass', { w: req.w, guest, qr });
 }));
 
@@ -196,7 +209,8 @@ router.get('/i/:slug/pass/:token/ticket.svg', loadWedding, asyncRoute(async (req
   if (!U.isPrestige(req.w)) return res.redirect(`/i/${req.w.slug}`);
   const guest = await store.getGuestByToken(req.params.token, req.w.id);
   if (!guest || guest.status !== 'yes') return res.redirect(`/i/${req.w.slug}`);
-  const qrSvg = await QRCode.toString(`${U.BASE_URL()}/espace/${req.w.slug}/checkin/${guest.token}`, {
+  const base = res.locals.baseUrl || U.BASE_URL();
+  const qrSvg = await QRCode.toString(`${base}/espace/${req.w.slug}/checkin/${guest.token}`, {
     type: 'svg', margin: 1, width: 280,
     color: { dark: '#1a1408', light: '#ffffff' },
   });
@@ -238,7 +252,8 @@ router.get('/i/:slug/pass/:token/ticket.svg', loadWedding, asyncRoute(async (req
 }));
 
 router.get('/i/:slug/qr.png', loadWedding, asyncRoute(async (req, res) => {
-  const buf = await QRCode.toBuffer(U.inviteUrl(req.w), {
+  const base = res.locals.baseUrl || U.BASE_URL();
+  const buf = await QRCode.toBuffer(U.inviteUrl(req.w, null, base), {
     width: Math.min(1200, parseInt(req.query.size, 10) || 600),
     margin: 2,
   });

@@ -499,3 +499,102 @@ test('NIVEAU 2.8 — Sécurité Admin : Zéro lien public, Mode Furtif 404, Clé
     resetRateLimits();
   }
 });
+
+test('NIVEAU 2.9 — Cohérence intégrale des promesses Landing : Hôtesses QR, Config MoMo/OM, Réponse manuelle, Livre d’or & Partenaires 10k', async () => {
+  const { resetRateLimits } = require('../src/security');
+  const { hostessKey } = require('../src/auth');
+  resetRateLimits();
+
+  // 1. Création d'un mariage avec Partenaire -> commission initialisée automatiquement à 10 000 FCFA
+  const w = await createWedding({
+    bride: 'Sonia',
+    groom: 'Brice',
+    slug: 'test-coherence-promesses',
+    plan: 'essentiel',
+    partner: 'Agence Prestige Events',
+    status: 'published',
+  });
+  assert.strictEqual(w.partner_commission, 10000, 'La commission partenaire promise (10 000 FCFA) doit être appliquée automatiquement');
+
+  try {
+    // 2. Signature partenaire affichée sur le faire-part & aucun faux ?ref=slug dans le footer
+    const pubPage = await request(`/i/${w.slug}`);
+    assert.strictEqual(pubPage.status, 200);
+    assert.ok(pubPage.body.includes('Agence Prestige Events'), 'La signature du partenaire doit figurer sur le faire-part');
+    assert.ok(!pubPage.body.includes(`/?ref=${w.slug}`), 'Le footer ne doit pas polluer le parrainage B2B avec le slug du couple');
+
+    // 3. Connexion couple Essentielle -> Configuration autonome des comptes MoMo/OM & Ajout réponse manuelle (aîné sans smartphone)
+    const loginRes = await request(`/espace/${w.slug}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `key=${w.access_key}`,
+    });
+    const coupleCookie = loginRes.cookies.find((c) => c.startsWith(`c${w.id}=`)).split(';')[0];
+
+    const cagCfg = await request(`/espace/${w.slug}/cagnotte-settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: coupleCookie },
+      body: new URLSearchParams({
+        momo_number: '671223344',
+        momo_name: 'Brice Kamga',
+        om_number: '691223344',
+        om_name: 'Sonia Ngo',
+        cagnotte_goal: '500000',
+        cagnotte_enabled: '1',
+      }).toString(),
+    });
+    assert.strictEqual(cagCfg.status, 302);
+    const wAfterCag = await store.getWeddingById(w.id);
+    assert.strictEqual(wAfterCag.momo_number, '237671223344');
+    assert.strictEqual(wAfterCag.om_number, '237691223344');
+
+    const manualRes = await request(`/espace/${w.slug}/manual-rsvp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: coupleCookie },
+      body: new URLSearchParams({ name: 'Grand-Mère Pauline', seats: '2', status: 'yes' }).toString(),
+    });
+    assert.strictEqual(manualRes.status, 302);
+
+    // 4. Livre d'or : affiche aussi les vœux chaleureux d'un proche absent (diaspora)
+    await request(`/i/${w.slug}/rsvp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        name: 'Cousin Cédric (Montréal)',
+        attending: 'no',
+        message: 'De tout cœur avec vous depuis le Canada !',
+      }).toString(),
+    });
+    const pubWithWish = await request(`/i/${w.slug}`);
+    assert.ok(pubWithWish.body.includes('De tout cœur avec vous depuis le Canada'), 'Le livre d’or doit afficher les vœux des proches même absents');
+
+    // 5. Passage en Prestige VIP + Lien Hôtesses dédié (accès scan QR OK, accès cagnotte/dashboard bloqué !)
+    await store.updateWedding(w.id, { plan: 'prestige', price: 50000, strict_rsvp: 1 });
+    const wPres = await store.getWeddingById(w.id);
+    const hk = hostessKey(wPres);
+
+    const hostessOpen = await request(`/espace/${w.slug}/accueil?hk=${hk}`);
+    assert.strictEqual(hostessOpen.status, 200, 'Le lien hôtesses doit ouvrir le mode Accueil & Scanner QR');
+    assert.ok(hostessOpen.body.includes('Scanner un Pass QR'), 'Le scanner caméra intégré doit être présent sur la page Accueil');
+    const hCookie = hostessOpen.cookies.find((c) => c.startsWith(`h${w.id}=`)).split(';')[0];
+
+    // Une hôtesse ne doit JAMAIS pouvoir ouvrir le dashboard principal contenant la cagnotte
+    const hostessTryDash = await request(`/espace/${w.slug}`, { headers: { Cookie: hCookie } });
+    assert.ok(hostessTryDash.body.includes('Code'), 'Le cookie hôtesse ne doit pas donner accès au dashboard privé ni à la cagnotte');
+
+    // Mais l'hôtesse peut valider l'entrée d'un invité confirmé !
+    const guests = await store.listGuestsByWedding(w.id);
+    const grandma = guests.find((g) => g.name.includes('Pauline'));
+    const hostessCheckin = await request(`/espace/${w.slug}/checkin/${grandma.token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: hCookie },
+      body: 'back=accueil',
+    });
+    assert.strictEqual(hostessCheckin.status, 302);
+    const checkedGrandma = await store.getGuestById(grandma.id);
+    assert.ok(checkedGrandma.checked_in_at, 'L’hôtesse doit pouvoir valider le Pass QR à l’entrée');
+  } finally {
+    await store.deleteWedding(w.id);
+    resetRateLimits();
+  }
+});

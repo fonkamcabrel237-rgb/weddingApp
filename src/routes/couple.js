@@ -6,7 +6,7 @@ const {
   importGuests, addGuest, stats,
   addTable, deleteTable, getTablesWithOccupancy, assignGuestToTable, autoAssignTables, recomputeTableSeats,
 } = require('../weddings');
-const { hasCoupleAccess, cookieOpts } = require('../auth');
+const { hasCoupleAccess, hostessKey, hasHostessAccess, safeEqual, cookieOpts } = require('../auth');
 const { createRateLimiter } = require('../security');
 
 const router = express.Router();
@@ -17,15 +17,20 @@ router.param('slug', (req, res, next, slug) => {
   store.getWeddingBySlug(slug)
     .then((w) => {
       if (!w) return res.status(404).render('error', { title: 'Espace introuvable', message: 'Vérifie le lien reçu.' });
-      if (req.query.k && req.query.k === w.access_key) res.cookie(`c${w.id}`, w.access_key, cookieOpts(120));
+      const hk = hostessKey(w);
+      if (req.query.k && safeEqual(req.query.k, w.access_key)) res.cookie(`c${w.id}`, w.access_key, cookieOpts(120, req));
+      if (req.query.hk && hk && safeEqual(req.query.hk, hk)) res.cookie(`h${w.id}`, hk, cookieOpts(7, req));
       req.w = w;
-      req.owner = hasCoupleAccess(req, w) || req.query.k === w.access_key;
+      req.owner = hasCoupleAccess(req, w) || Boolean(req.query.k && safeEqual(req.query.k, w.access_key));
+      req.hostess = req.owner || hasHostessAccess(req, w) || Boolean(req.query.hk && hk && safeEqual(req.query.hk, hk));
+      req.hostessKey = hk;
       next();
     })
     .catch(next);
 });
 
 const guard = (req, res, next) => (req.owner ? next() : res.render('couple/login', { w: req.w, error: null, next: req.originalUrl }));
+const guardAccueil = (req, res, next) => (req.hostess ? next() : res.render('couple/login', { w: req.w, error: null, next: req.originalUrl }));
 
 const requirePrestige = (req, res, next) => {
   if (U.isPrestige(req.w)) return next();
@@ -167,7 +172,7 @@ router.post('/:slug/invites/:id/assign', guard, requirePrestige, asyncRoute(asyn
   res.redirect(`/espace/${w.slug}?ok=${encodeURIComponent(msg)}#invites`);
 }));
 
-// Modification des informations d'un invité (Nom, Téléphone, Places)
+// Modification des informations d'un invité (Nom, Téléphone, Places & Réponse manuelle)
 router.post('/:slug/invites/:id/update', guard, requirePrestige, asyncRoute(async (req, res) => {
   const w = req.w;
   const guest = await store.getGuestById(req.params.id, w.id);
@@ -180,10 +185,14 @@ router.post('/:slug/invites/:id/update', guard, requirePrestige, asyncRoute(asyn
 
   const phone = U.normalizePhone(req.body.phone) || null;
   const newSeats = Math.max(1, Math.min(20, parseInt(req.body.seats, 10) || 1));
+  const nextStatus = ['pending', 'yes', 'no'].includes(req.body.status) ? req.body.status : guest.status;
   const currentStats = await stats(w.id);
 
   const oldActiveSeats = guest.status === 'no' ? 0 : (guest.status === 'yes' && guest.attending_count ? guest.attending_count : guest.seats);
-  const newActiveSeats = guest.status === 'no' ? 0 : (guest.status === 'yes' && guest.attending_count ? guest.attending_count : newSeats);
+  const nextAttendingCount = nextStatus === 'yes'
+    ? (guest.status === 'yes' && guest.attending_count ? Math.min(newSeats, guest.attending_count) : newSeats)
+    : 0;
+  const newActiveSeats = nextStatus === 'no' ? 0 : (nextStatus === 'yes' ? nextAttendingCount : newSeats);
   const diffSeats = newActiveSeats - oldActiveSeats;
 
   if (diffSeats > 0 && currentStats.guests.activeSeats + diffSeats > (w.max_guests || 200)) {
@@ -192,13 +201,81 @@ router.post('/:slug/invites/:id/update', guard, requirePrestige, asyncRoute(asyn
     );
   }
 
-  await store.updateGuest(guest.id, { name, phone, seats: newSeats });
+  const patch = { name, phone, seats: newSeats, status: nextStatus, attending_count: nextAttendingCount };
+  if (nextStatus !== guest.status) {
+    patch.responded_at = nextStatus === 'pending' ? null : nowStr();
+  }
+  await store.updateGuest(guest.id, patch);
 
-  if (guest.table_id) {
+  if (nextStatus === 'no') {
+    const oldTableId = guest.table_id;
+    await store.updateGuest(guest.id, { table_id: null, table_name: null, seat_numbers: null });
+    if (oldTableId) await recomputeTableSeats(oldTableId);
+  } else if (guest.table_id) {
     await recomputeTableSeats(guest.table_id);
+  } else if (nextStatus === 'yes') {
+    await assignGuestToTable(w.id, guest.id, 'auto');
   }
 
-  res.redirect(`/espace/${w.slug}?ok=${encodeURIComponent(`Invité « ${name} » modifié avec succès`)}#invites`);
+  res.redirect(`/espace/${w.slug}?ok=${encodeURIComponent(`Invité « ${name} » mis à jour`)}#invites`);
+}));
+
+// Ajout manuel d'une réponse RSVP (utile pour les invités âgés sans smartphone, en Essentielle comme en Prestige)
+router.post('/:slug/manual-rsvp', guard, asyncRoute(async (req, res) => {
+  const w = req.w;
+  const name = String(req.body.name || '').trim().slice(0, 120);
+  if (!name) return res.redirect(`/espace/${w.slug}?err=${encodeURIComponent('Merci de saisir un nom.')}#invites`);
+
+  const phone = U.normalizePhone(req.body.phone) || null;
+  const status = req.body.status === 'no' ? 'no' : 'yes';
+  const count = status === 'yes' ? Math.max(1, Math.min(20, parseInt(req.body.seats, 10) || 1)) : 0;
+
+  if (U.isPrestige(w) && status === 'yes') {
+    const currentStats = await stats(w.id);
+    if (currentStats.guests.activeSeats + count > (w.max_guests || 200)) {
+      return res.redirect(`/espace/${w.slug}?err=${encodeURIComponent(`Quota maximum de ${w.max_guests} places atteint.`)}#invites`);
+    }
+  }
+
+  const g = await addGuest(w.id, {
+    name,
+    phone,
+    seats: Math.max(1, count || 1),
+    category: req.body.category || 'famille_mariee',
+    table_id: U.isPrestige(w) && status === 'yes' ? 'auto' : 'none',
+    source: U.isPrestige(w) ? 'list' : 'public',
+  });
+  await store.updateGuest(g.id, {
+    status,
+    attending_count: count,
+    responded_at: nowStr(),
+  });
+  if (U.isPrestige(w) && status === 'yes') {
+    const refreshed = await store.getGuestById(g.id);
+    if (refreshed && refreshed.table_id) await recomputeTableSeats(refreshed.table_id);
+  }
+
+  res.redirect(`/espace/${w.slug}?ok=${encodeURIComponent(`Réponse de « ${name} » ajoutée`)}#invites`);
+}));
+
+// Configuration autonome des comptes MoMo / Orange Money de la cagnotte par les mariés (Essentielle & Prestige)
+router.post('/:slug/cagnotte-settings', guard, asyncRoute(async (req, res) => {
+  const momoNumber = U.normalizePhone(req.body.momo_number) || null;
+  const momoName = String(req.body.momo_name || '').trim().slice(0, 80) || null;
+  const omNumber = U.normalizePhone(req.body.om_number) || null;
+  const omName = String(req.body.om_name || '').trim().slice(0, 80) || null;
+  const cagnotteGoal = Math.max(0, parseInt(String(req.body.cagnotte_goal || '').replace(/\D/g, ''), 10) || 0);
+  const cagnotteEnabled = req.body.cagnotte_enabled === '0' ? 0 : 1;
+
+  await store.updateWedding(req.w.id, {
+    momo_number: momoNumber,
+    momo_name: momoName,
+    om_number: omNumber,
+    om_name: omName,
+    cagnotte_goal: cagnotteGoal,
+    cagnotte_enabled: cagnotteEnabled,
+  });
+  res.redirect(`/espace/${req.w.slug}?ok=${encodeURIComponent('Coordonnées MoMo / Orange Money enregistrées')}#cagnotte`);
 }));
 
 router.post('/:slug/invites/:id/delete', guard, asyncRoute(async (req, res) => {
@@ -253,8 +330,8 @@ router.get('/:slug/export.csv', guard, requirePrestige, asyncRoute(async (req, r
   res.type('text/csv').attachment(`invites-${req.w.slug}.csv`).send('\ufeff' + lines.join('\r\n'));
 }));
 
-// ---------- Contrôle des entrées le jour J ----------
-router.get('/:slug/accueil', guard, requirePrestige, asyncRoute(async (req, res) => {
+// ---------- Contrôle des entrées le jour J (accessible aux Mariés + Lien Hôtesses dédié) ----------
+router.get('/:slug/accueil', guardAccueil, requirePrestige, asyncRoute(async (req, res) => {
   const search = String(req.query.s || '').trim();
   const [allGuests, tables, s] = await Promise.all([
     store.listGuestsByWedding(req.w.id),
@@ -288,15 +365,25 @@ router.get('/:slug/accueil', guard, requirePrestige, asyncRoute(async (req, res)
       })
       .slice(0, 300);
   }
-  res.render('couple/accueil', { w: req.w, guests, tables, search, s });
+  const base = res.locals.baseUrl || U.BASE_URL();
+  const hostessUrl = `${base}/espace/${req.w.slug}/accueil?hk=${req.hostessKey}`;
+  res.render('couple/accueil', {
+    w: req.w,
+    guests,
+    tables,
+    search,
+    s,
+    isOwner: Boolean(req.owner),
+    hostessUrl,
+  });
 }));
 
-router.get('/:slug/checkin/:token', guard, requirePrestige, asyncRoute(async (req, res) => {
+router.get('/:slug/checkin/:token', guardAccueil, requirePrestige, asyncRoute(async (req, res) => {
   const guest = await store.getGuestByToken(req.params.token, req.w.id);
-  res.render('couple/checkin', { w: req.w, guest, done: req.query.done === '1' });
+  res.render('couple/checkin', { w: req.w, guest, done: req.query.done === '1', isOwner: Boolean(req.owner) });
 }));
 
-router.post('/:slug/checkin/:token', guard, requirePrestige, asyncRoute(async (req, res) => {
+router.post('/:slug/checkin/:token', guardAccueil, requirePrestige, asyncRoute(async (req, res) => {
   await store.checkinGuest(req.params.token, req.w.id);
   if (req.body.back === 'accueil') return res.redirect(`/espace/${req.w.slug}/accueil?ok=${encodeURIComponent('Entrée validée ✓')}`);
   res.redirect(`/espace/${req.w.slug}/checkin/${req.params.token}?done=1`);
