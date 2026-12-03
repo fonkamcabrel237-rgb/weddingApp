@@ -475,6 +475,19 @@ test('NIVEAU 2.8 — Sécurité Admin : Zéro lien public, Mode Furtif 404, Clé
   const adminDash = await request('/admin', { headers: { Cookie: bothCookies } });
   assert.strictEqual(adminDash.status, 200, 'Accès accordé au dashboard avec appareil + session HMAC');
 
+  // 4b. Suppression en cascade d'une commande entrante + brouillon associé depuis /admin
+  const leadTest = await store.insertLead({ bride: 'TestDelete', groom: 'Lead', phone: '237690000111', plan: 'prestige' });
+  const wTest = await createWedding({ bride: 'TestDelete', groom: 'Lead', slug: 'test-delete-cascade', plan: 'prestige', status: 'draft', lead_id: leadTest.id });
+  await store.updateLead(leadTest.id, { wedding_id: wTest.id });
+
+  const delLeadRes = await request(`/admin/leads/${leadTest.id}/delete`, {
+    method: 'POST',
+    headers: { Cookie: bothCookies },
+  });
+  assert.strictEqual(delLeadRes.status, 302);
+  assert.ok(!(await store.getLeadById(leadTest.id)), 'La commande entrante doit être supprimée');
+  assert.ok(!(await store.getWeddingById(wTest.id)), 'Le brouillon non payé lié doit aussi être supprimé en cascade');
+
   // 5. Changement du ADMIN_PASSWORD -> révoque immédiatement le cookie de session existant !
   const prevPass = process.env.ADMIN_PASSWORD;
   try {

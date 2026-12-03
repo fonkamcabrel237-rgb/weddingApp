@@ -159,6 +159,28 @@ router.post('/leads/:id/status', asyncRoute(async (req, res) => {
   res.redirect(`/admin?ok=${encodeURIComponent('Statut de la commande mis à jour')}#leads`);
 }));
 
+async function deleteWeddingCascade(w) {
+  const photos = await store.listPhotosByWedding(w.id);
+  await Promise.all(photos.map((p) => deleteImage(p.filename)));
+  if (w.lead_id) await store.deleteLead(w.lead_id);
+  await store.deleteLeadsByWedding(w.id);
+  await store.deleteWedding(w.id);
+}
+
+router.post('/leads/:id/delete', asyncRoute(async (req, res) => {
+  const lead = await store.getLeadById(req.params.id);
+  if (lead) {
+    if (lead.wedding_id) {
+      const w = await store.getWeddingById(lead.wedding_id);
+      if (w && w.status === 'draft' && !w.paid) {
+        await deleteWeddingCascade(w);
+      }
+    }
+    await store.deleteLead(lead.id);
+  }
+  res.redirect(`/admin?ok=${encodeURIComponent('Commande supprimée')}#leads`);
+}));
+
 // ---------- Faire-part ----------
 router.get('/mariages/new', (req, res) => res.render('admin/wedding-form', { w: null, photos: [], program: [] }));
 
@@ -197,6 +219,7 @@ router.post('/upload-audio', uploadAudio.single('audio'), asyncRoute(async (req,
 }));
 
 router.param('id', (req, res, next, id) => {
+  if (!req.path.startsWith('/mariages/')) return next();
   store.getWeddingById(id)
     .then((w) => {
       if (!w) return res.redirect('/admin');
@@ -239,9 +262,7 @@ router.post('/mariages/:id/action', asyncRoute(async (req, res) => {
   if (a === 'newkey') await store.updateWedding(w.id, { access_key: U.token(12) });
   if (a === 'publish' && w.lead_id) await store.updateLead(w.lead_id, { status: 'won' });
   if (a === 'delete') {
-    const photos = await store.listPhotosByWedding(w.id);
-    await Promise.all(photos.map((p) => deleteImage(p.filename)));
-    await store.deleteWedding(w.id);
+    await deleteWeddingCascade(w);
     return res.redirect('/admin?ok=Supprim%C3%A9');
   }
   res.redirect(`/admin/mariages/${w.id}?ok=OK`);

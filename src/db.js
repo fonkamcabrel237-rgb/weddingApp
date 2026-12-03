@@ -125,6 +125,12 @@ function createSupabaseStore(client) {
     async updateLead(id, patch) {
       unwrap(await client.from('leads').update(cleanPatch(patch)).eq('id', Number(id)), 'updateLead');
     },
+    async deleteLead(id) {
+      unwrap(await client.from('leads').delete().eq('id', Number(id)), 'deleteLead');
+    },
+    async deleteLeadsByWedding(weddingId) {
+      unwrap(await client.from('leads').delete().eq('wedding_id', Number(weddingId)), 'deleteLeadsByWedding');
+    },
 
     // --- Tables ---
     async listTablesByWedding(weddingId) {
@@ -438,6 +444,8 @@ function createSqliteStore(db) {
     async getLeadById(id) { return get('SELECT * FROM leads WHERE id = ?', Number(id)); },
     async insertLead(row) { return insertRow('leads', { ...row, created_at: nowStr() }); },
     async updateLead(id, patch) { updateRow('leads', id, patch); },
+    async deleteLead(id) { run('DELETE FROM leads WHERE id = ?', Number(id)); },
+    async deleteLeadsByWedding(weddingId) { run('DELETE FROM leads WHERE wedding_id = ?', Number(weddingId)); },
 
     async listTablesByWedding(weddingId) {
       return all('SELECT * FROM wedding_tables WHERE wedding_id = ? ORDER BY position ASC, id ASC', Number(weddingId));

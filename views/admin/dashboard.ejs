@@ -60,7 +60,10 @@
             </form>
             <div class="admin-item-actions">
               <a class="btn btn-wa btn-sm" target="_blank" href="<%= waLink(l.phone, 'Bonjour ' + l.bride + ' & ' + l.groom + ' 💍 Ici ' + brand + ' ! Merci pour votre commande. Votre aperçu est prêt : ' + baseUrl + '/i/' + ((weddings.find(w => w.id === l.wedding_id) || {}).slug || '') + '\nQue souhaitez-vous ajuster avant publication ?') %>"><i class="fa-brands fa-whatsapp"></i> Contacter</a>
-              <% if (l.wedding_id) { %><a class="btn btn-outline btn-sm" href="/admin/mariages/<%= l.wedding_id %>"><i class="fa-solid fa-pen-to-square"></i></a><% } %>
+              <% if (l.wedding_id && weddings.some(w => w.id === l.wedding_id)) { %><a class="btn btn-outline btn-sm" href="/admin/mariages/<%= l.wedding_id %>" title="Modifier le faire-part"><i class="fa-solid fa-pen-to-square"></i></a><% } %>
+              <form class="inline" method="post" action="/admin/leads/<%= l.id %>/delete">
+                <button class="btn btn-danger btn-sm" title="Supprimer cette commande" onclick="return confirm('Supprimer cette commande entrante ?')"><i class="fa-solid fa-trash-can"></i></button>
+              </form>
             </div>
           </div>
         </div>
@@ -112,6 +115,9 @@
             <a class="btn btn-outline btn-sm" target="_blank" href="/i/<%= w.slug %>"><i class="fa-regular fa-eye"></i> Faire-part</a>
             <a class="btn btn-outline btn-sm" href="/espace/<%= w.slug %>"><i class="fa-solid fa-users-gear"></i> Espace</a>
             <a class="btn btn-gold btn-sm" href="/admin/mariages/<%= w.id %>"><i class="fa-solid fa-pen"></i> Gérer</a>
+            <form class="inline" method="post" action="/admin/mariages/<%= w.id %>/action">
+              <button class="btn btn-danger btn-sm" name="action" value="delete" title="Supprimer ce faire-part" onclick="return confirm('Supprimer définitivement ce faire-part et sa commande ?')"><i class="fa-solid fa-trash-can"></i></button>
+            </form>
           </div>
         </div>
       </div>
